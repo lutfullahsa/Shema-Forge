@@ -1,0 +1,29 @@
+# Web Framework & API
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+pydantic==2.10.4
+pydantic-settings==2.7.1
+
+# Database & SQL Parsing
+sqlalchemy==2.0.36
+psycopg2-binary==2.9.10
+sqlglot==26.0.1
+pandas==2.2.3
+
+# Google Cloud & AI Integration
+google-genai==0.3.0
+google-cloud-bigquery==3.27.0
+PyYAML==6.0.2
+
+# Frontend / Demo UI
+streamlit==1.41.1
+requests==2.32.3
+
+# Security & Utilities
+python-dotenv==1.0.1
+cryptography==44.0.0
+
+# Testing & Linting
+pytest==8.3.4
+httpx==0.28.1
+ruff==0.8.4
