@@ -43,3 +43,13 @@ def register_tenant(payload: TenantCreate, db: Session = Depends(get_db)):
 def get_my_tenant_profile(current_tenant: Tenant = Depends(get_current_tenant)):
     """Mevcut API anahtarına bağlı şirket profilini döndürür."""
     return current_tenant
+@router.post("/upgrade", response_model=TenantResponse)
+def upgrade_tenant_plan(
+    current_tenant: Tenant = Depends(get_current_tenant),
+    db: Session = Depends(get_db),
+):
+    """Müşteri hesabını Pro plana yükselterek tam semantik katalog ve yönetilen yürütme yetkisi açar."""
+    current_tenant.plan_tier = "pro"
+    db.commit()
+    db.refresh(current_tenant)
+    return current_tenant

@@ -14,6 +14,7 @@ class TenantResponse(BaseModel):
     company_name: str
     api_key: str
     preferred_language: str
+    plan_tier: str
     is_active: bool
     created_at: datetime
 
@@ -89,6 +90,7 @@ class ArtifactResponse(BaseModel):
     version: int
     file_size_bytes: int
     content: str
+    is_locked: bool = False
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

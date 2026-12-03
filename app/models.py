@@ -18,6 +18,7 @@ class Tenant(Base):
     company_name: Mapped[str] = mapped_column(String(150), nullable=False)
     api_key: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
     preferred_language: Mapped[str] = mapped_column(String(5), default="EN", nullable=False)
+    plan_tier: Mapped[str] = mapped_column(String(20), default="free", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)

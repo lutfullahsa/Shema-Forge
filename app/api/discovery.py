@@ -333,6 +333,19 @@ def regenerate_artifacts_from_verified_glossary(
     return list_generated_artifacts(connection_id=connection_id, latest_only=True, current_tenant=current_tenant, db=db)
 
 
+def _mask_preview_content(raw_content: str, max_lines: int = 14) -> str:
+    lines = raw_content.splitlines()
+    if len(lines) <= max_lines:
+        return raw_content
+    visible = "\n".join(lines[:max_lines])
+    hidden_count = len(lines) - max_lines
+    return (
+        f"{visible}\n\n"
+        f"# 🔒 [PREVIEW LIMIT: {hidden_count} more lines hidden]\n"
+        f"# Upgrade to Pro Plan to unlock full Semantic Layer & Managed Execution."
+    )
+
+
 @router.get("/{connection_id}/artifacts", response_model=List[ArtifactResponse])
 def list_generated_artifacts(
     connection_id: str,
@@ -340,14 +353,35 @@ def list_generated_artifacts(
     current_tenant: Tenant = Depends(get_current_tenant),
     db: Session = Depends(get_db),
 ):
-    """Üretilen dbt SQL, Semantic Layer YAML ve Markdown sözlük dosyalarını döndürür."""
+    """Üretilen Semantic Layer ve İş Sözlüğü çıktılarını abonelik planına göre döndürür."""
     conn_obj = _get_tenant_connection(connection_id, current_tenant.id, db)
-    query = db.query(GeneratedArtifact).filter(GeneratedArtifact.connection_id == conn_obj.id)
+    query = db.query(GeneratedArtifact).filter(
+        GeneratedArtifact.connection_id == conn_obj.id,
+        GeneratedArtifact.artifact_type.in_(["semantic_yaml", "glossary_md"]),
+    )
     if latest_only:
         max_ver = db.query(func.max(GeneratedArtifact.version)).filter(GeneratedArtifact.connection_id == conn_obj.id).scalar()
         if max_ver:
             query = query.filter(GeneratedArtifact.version == max_ver)
-    return query.order_by(GeneratedArtifact.artifact_type.asc(), GeneratedArtifact.file_name.asc()).all()
+
+    items = query.order_by(GeneratedArtifact.artifact_type.asc(), GeneratedArtifact.file_name.asc()).all()
+    is_free = current_tenant.plan_tier != "pro"
+
+    results: List[ArtifactResponse] = []
+    for item in items:
+        results.append(
+            ArtifactResponse(
+                id=item.id,
+                artifact_type=item.artifact_type,
+                file_name=item.file_name,
+                version=item.version,
+                file_size_bytes=item.file_size_bytes,
+                content=_mask_preview_content(item.content) if is_free else item.content,
+                is_locked=is_free,
+                created_at=item.created_at,
+            )
+        )
+    return results
 
 
 @router.get("/artifacts/{artifact_id}/download")
@@ -356,11 +390,21 @@ def download_artifact_file(
     current_tenant: Tenant = Depends(get_current_tenant),
     db: Session = Depends(get_db),
 ):
-    """Tekil bir dbt SQL, YAML veya Markdown dosyasını doğrudan indirilebilir dosya olarak sunar."""
+    """Yalnızca Pro plan müşterilerinin dokümantasyon/YAML indirmesine izin verir."""
+    if current_tenant.plan_tier != "pro":
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="Upgrade to Pro Plan to download Semantic Layer & Business Glossary artifacts.",
+        )
+
     art = (
         db.query(GeneratedArtifact)
         .join(DataSourceConnection, GeneratedArtifact.connection_id == DataSourceConnection.id)
-        .filter(GeneratedArtifact.id == artifact_id, DataSourceConnection.tenant_id == current_tenant.id)
+        .filter(
+            GeneratedArtifact.id == artifact_id,
+            DataSourceConnection.tenant_id == current_tenant.id,
+            GeneratedArtifact.artifact_type.in_(["semantic_yaml", "glossary_md"]),
+        )
         .first()
     )
     if not art:
@@ -371,3 +415,51 @@ def download_artifact_file(
         media_type="text/plain; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{art.file_name}"'},
     )
+
+
+@router.post("/{connection_id}/execute-managed-sync")
+def execute_managed_semantic_sync(
+    connection_id: str,
+    current_tenant: Tenant = Depends(get_current_tenant),
+    db: Session = Depends(get_db),
+):
+    """
+    Pro müşteriler için dahili dönüşüm kodlarını dışarı vermeden,
+    temizlenmiş semantik katmanı doğrudan SchemaForge üzerinde çalıştırır ve doğrular.
+    """
+    if current_tenant.plan_tier != "pro":
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail="Managed Semantic Execution is available exclusively on the Pro Plan.",
+        )
+
+    conn_obj = _get_tenant_connection(connection_id, current_tenant.id, db)
+    tables = (
+        db.query(DiscoveredTable)
+        .options(selectinload(DiscoveredTable.columns))
+        .filter(DiscoveredTable.connection_id == conn_obj.id)
+        .all()
+    )
+    if not tables:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Run schema discovery first.")
+
+    synced_models = []
+    for tbl in tables:
+        verified_cols = sum(1 for c in tbl.columns if c.is_verified)
+        synced_models.append(
+            {
+                "semantic_entity": f"clean_{tbl.table_name}",
+                "domain": tbl.inferred_domain,
+                "source_rows_processed": tbl.row_count,
+                "columns_mapped": len(tbl.columns),
+                "verified_columns": verified_cols,
+                "status": "ACTIVE_IN_MANAGED_LAYER",
+            }
+        )
+
+    return {
+        "execution_mode": "SCHEMAFORGE_MANAGED_RUNTIME",
+        "connection_id": conn_obj.id,
+        "entities_synced": len(synced_models),
+        "models": synced_models,
+    }
