@@ -1,0 +1,27 @@
+services:
+  api:
+    build: .
+    container_name: schemaforge_api
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - APP_ENV=production
+    volumes:
+      - schemaforge_data:/app/data
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+  ui:
+    build: .
+    container_name: schemaforge_ui
+    ports:
+      - "8501:8501"
+    depends_on:
+      - api
+    environment:
+      - API_BASE_URL=http://api:8000/api/v1
+    command: streamlit run ui/dashboard.py --server.port 8501 --server.address 0.0.0.0
+
+volumes:
+  schemaforge_data:
